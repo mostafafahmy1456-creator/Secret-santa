@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Secret Santa</title>
+<style>
+:root{color-scheme:dark;--bg:#101914;--panel:#1b2921;--gold:#e7c76a;--muted:#b8c5bb}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#263b2d,#101914 60%);color:#f7f5ed;font:16px system-ui,sans-serif;min-height:100vh}
+main{max-width:760px;margin:auto;padding:28px 16px 60px}header{text-align:center;padding:20px 0 24px}
+h1{font-size:clamp(2rem,8vw,3.4rem);margin:8px 0;color:var(--gold)}header p{color:var(--muted);margin:0}
+.card{background:#1b2921;border:1px solid #3b5142;border-radius:18px;padding:20px;margin:16px 0;box-shadow:0 10px 30px #0003}
+h2{margin:0 0 14px;color:var(--gold);font-size:1.35rem}
+label{display:block;font-weight:650;margin:12px 0 6px}input,textarea{width:100%;padding:13px;border-radius:10px;border:1px solid #53685a;background:#0f1712;color:white;font:inherit}
+textarea{min-height:130px;resize:vertical}button{border:0;border-radius:10px;padding:13px 18px;background:var(--gold);color:#172018;font-weight:800;font-size:1rem;margin-top:14px;width:100%;cursor:pointer}
+button.secondary{background:#34483a;color:#fff}button:disabled{opacity:.6}
+.small{color:var(--muted);font-size:.9rem}.hidden{display:none}.notice{padding:12px;border-radius:10px;background:#263a2c;margin-top:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.result{font-size:1.5rem;text-align:center;color:var(--gold);font-weight:800;padding:20px 0}
+hr{border:0;border-top:1px solid #405344;margin:22px 0}
+</style></head>
+<body><main>
+<header><div style="font-size:2.4rem">🎅🎄🎁</div><h1>Secret Santa</h1><p>A little mystery. A lot of holiday fun.</p></header>
+<section class="card" id="createCard">
+<h2>Create a Secret Santa draw</h2>
+<p class="small">Create an event for 4–15 people. Each participant gets a private password and can only see their own assignment.</p>
+<label>Event name</label><input id="eventName" maxlength="60" placeholder="e.g. Family Secret Santa">
+<label>Participants (one per line; 4–15 names)</label><textarea id="people" placeholder="Alex&#10;Sam&#10;Taylor&#10;Jordan"></textarea>
+<label>Participant password (same initial password for each person)</label><input id="initialPassword" type="password" minlength="8" placeholder="At least 8 characters">
+<button id="createBtn">Create my draw</button><div id="createMsg" class="notice hidden"></div>
+</section>
+<section class="card">
+<h2>Join your Secret Santa</h2>
+<label>Event ID</label><input id="loginDraw" placeholder="Enter event ID">
+<label>Your name</label><input id="loginName" placeholder="Your name">
+<label>Your password</label><input id="loginPassword" type="password" placeholder="Your password">
+<button id="loginBtn">Show my assignment</button><div id="loginMsg" class="notice hidden"></div>
+<div id="assignment" class="result hidden"></div><button id="logoutBtn" class="secondary hidden">Log out</button>
+</section>
+<section class="card">
+<h2>Organizer access</h2>
+<label>Event ID</label><input id="orgDraw" placeholder="Enter event ID">
+<label>Organizer code</label><input id="orgCode" type="password" placeholder="Organizer code">
+<button id="orgBtn" class="secondary">Open organizer dashboard</button><div id="orgMsg" class="notice hidden"></div>
+<div id="orgInfo" class="hidden"></div>
+</section>
+<p class="small" style="text-align:center">Keep your password and organizer code private.</p>
+</main>
+<script>
+const API="https://sflxeyqaxjmjwxtfyoif.supabase.co/functions/v1/secret-santa";
+const $=id=>document.getElementById(id);
+let session=null;
+function show(id,msg){$(id).textContent=msg;$(id).classList.remove("hidden")}
+async function call(action,data={}){
+ const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...data})});
+ let j={};try{j=await r.json()}catch{}
+ if(!r.ok||j.error)throw new Error(j.error||j.message||"Something went wrong. Please try again.");
+ return j;
+}
+$("createBtn").onclick=async()=>{
+ const names=$("people").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const password=$("initialPassword").value;
+ if(names.length<4||names.length>15){show("createMsg","Please enter between 4 and 15 names, one per line.");return}
+ if(password.length<8){show("createMsg","Password must be at least 8 characters.");return}
+ $("createBtn").disabled=true;
+ try{
+  const j=await call("create_draw",{event_name:$("eventName").value.trim()||"Secret Santa",participants:names,password});
+  show("createMsg","Your draw was created!\n\nEvent ID: "+j.draw_id+"\nOrganizer code: "+j.organizer_code+"\n\nSave both safely. Send participants the Event ID and their password. Participants use the Join section.");
+  $("orgDraw").value=j.draw_id;$("orgCode").value=j.organizer_code;
+ }catch(e){show("createMsg",e.message)}finally{$("createBtn").disabled=false}
+};
+$("loginBtn").onclick=async()=>{
+ $("assignment").classList.add("hidden");$("logoutBtn").classList.add("hidden");
+ try{
+  const j=await call("participant_login",{draw_id:$("loginDraw").value.trim(),name:$("loginName").value.trim(),password:$("loginPassword").value});
+  session={token:j.session_token,role:"participant"};
+  const a=await call("my_assignment",{session_token:session.token});
+  $("assignment").textContent="You are Secret Santa for: "+a.recipient_name;
+  $("assignment").classList.remove("hidden");$("logoutBtn").classList.remove("hidden");show("loginMsg","Your assignment is ready. Keep it secret!");
+ }catch(e){show("loginMsg",e.message)}
+};
+$("orgBtn").onclick=async()=>{
+ try{
+  const j=await call("organizer_login",{draw_id:$("orgDraw").value.trim(),organizer_code:$("orgCode").value});
+  session={token:j.session_token,role:"organizer"};
+  const info=await call("organizer_info",{session_token:session.token});
+  $("orgInfo").innerHTML="<p><b>Event:</b> "+escapeHtml(info.event_name||"Secret Santa")+"</p><p><b>Participants:</b> "+(info.participants||[]).map(p=>escapeHtml(p.name)).join(", ")+"</p><p class='small'>The organizer view does not reveal assignments.</p>";
+  $("orgInfo").classList.remove("hidden");show("orgMsg","Organizer access confirmed.");
+ }catch(e){show("orgMsg",e.message)}
+};
+$("logoutBtn").onclick=async()=>{
+ try{if(session?.token)await call("logout",{session_token:session.token})}catch{}
+ session=null;$("assignment").classList.add("hidden");$("logoutBtn").classList.add("hidden");show("loginMsg","You have logged out.");
+};
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+</script></body></html>
